@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: jurisprudencia-mcp
+    runtime: docker
+    plan: starter
+    healthCheckPath: /mcp
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
