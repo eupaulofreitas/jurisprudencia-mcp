@@ -24,6 +24,7 @@ mcp = MCPServer(
 
 def _headers() -> dict[str, str]:
     return {
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
         "apikey": SUPABASE_SERVICE_ROLE_KEY,
         "Content-Type": "application/json",
     }
