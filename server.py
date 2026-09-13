@@ -17,7 +17,29 @@ mcp = MCPServer(
         "Banco jurisprudencial somente leitura. "
         "Use buscar_jurisprudencia para localizar precedentes relevantes e "
         "verificar_citacao antes de tratar uma referência como existente. "
-        "Nunca invente processo, relator, órgão julgador ou tese."
+        "Nunca invente processo, relator, órgão julgador, data, tese ou referência. "
+
+        "REGRA OBRIGATÓRIA SOBRE CITAÇÕES TEXTUAIS: "
+        "cada trecho retornado pode conter os campos origem_texto e "
+        "permite_citacao_literal. "
+
+        "Se origem_texto for RESUMO ou permite_citacao_literal for false, "
+        "o conteúdo é uma síntese, paráfrase ou reconstrução do entendimento. "
+        "Nesse caso, NUNCA coloque o texto entre aspas, NUNCA o apresente como "
+        "transcrição literal do tribunal e NUNCA use expressões como "
+        "'o tribunal afirmou literalmente'. "
+        "Apresente-o apenas como síntese ou paráfrase do entendimento. "
+
+        "Se origem_texto for LITERAL e permite_citacao_literal for true, "
+        "o trecho pode ser usado como citação textual. "
+        "Nesse caso, preserve a redação exatamente como retornada pelo banco. "
+
+        "Se origem_texto ou permite_citacao_literal não estiverem presentes, "
+        "adote a regra mais conservadora: trate o trecho como RESUMO e não use aspas. "
+
+        "Antes de inserir uma referência jurisprudencial específica em peça processual, "
+        "use verificar_citacao. Se a referência não for confirmada, não a apresente "
+        "como precedente existente."
     ),
 )
 
@@ -30,20 +52,38 @@ def _headers() -> dict[str, str]:
     }
 
 
-async def _post(url: str, payload: dict[str, Any]) -> dict[str, Any]:
-    timeout = httpx.Timeout(45.0, connect=15.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(url, headers=_headers(), json=payload)
+async def _post(
+    url: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    timeout = httpx.Timeout(
+        45.0,
+        connect=15.0,
+    )
+
+    async with httpx.AsyncClient(
+        timeout=timeout,
+    ) as client:
+        response = await client.post(
+            url,
+            headers=_headers(),
+            json=payload,
+        )
+
         try:
             data = response.json()
         except Exception:
-            data = {"raw": response.text}
+            data = {
+                "raw": response.text,
+            }
 
         if response.status_code >= 400:
             raise RuntimeError(
-                f"Backend jurisprudencial retornou HTTP {response.status_code}: "
+                f"Backend jurisprudencial retornou HTTP "
+                f"{response.status_code}: "
                 f"{json.dumps(data, ensure_ascii=False)}"
             )
+
         return data
 
 
@@ -53,18 +93,43 @@ async def buscar_jurisprudencia(
     tribunal: str | None = None,
     limite: int = 10,
 ) -> dict[str, Any]:
-    """Pesquisa jurisprudência no banco verificado usando busca textual + semântica."""
-    consulta = consulta.strip()
-    if not consulta:
-        raise ValueError("A consulta não pode estar vazia.")
+    """
+    Pesquisa jurisprudência no banco verificado usando busca textual e semântica.
 
-    limite = max(1, min(int(limite), 20))
+    Regras de interpretação obrigatórias:
+    - origem_texto = LITERAL e permite_citacao_literal = true:
+      o trecho pode ser usado como citação textual.
+    - origem_texto = RESUMO ou permite_citacao_literal = false:
+      o trecho deve ser apenas parafraseado e nunca colocado entre aspas.
+    - se esses campos estiverem ausentes:
+      tratar o trecho como RESUMO.
+    """
+    consulta = consulta.strip()
+
+    if not consulta:
+        raise ValueError(
+            "A consulta não pode estar vazia."
+        )
+
+    limite = max(
+        1,
+        min(int(limite), 20),
+    )
+
     payload = {
         "consulta": consulta,
-        "tribunal": tribunal.strip().upper() if tribunal else None,
+        "tribunal": (
+            tribunal.strip().upper()
+            if tribunal
+            else None
+        ),
         "limite": limite,
     }
-    return await _post(BUSCAR_URL, payload)
+
+    return await _post(
+        BUSCAR_URL,
+        payload,
+    )
 
 
 @mcp.tool()
@@ -72,33 +137,71 @@ async def verificar_citacao(
     tribunal: str,
     referencia: str,
 ) -> dict[str, Any]:
-    """Verifica se uma referência jurisprudencial existe no banco."""
+    """
+    Verifica se uma referência jurisprudencial existe no banco.
+
+    Esta ferramenta deve ser usada antes de inserir uma referência
+    específica em peça processual.
+    """
     tribunal = tribunal.strip().upper()
     referencia = referencia.strip()
+
     if not tribunal:
-        raise ValueError("O tribunal é obrigatório.")
+        raise ValueError(
+            "O tribunal é obrigatório."
+        )
+
     if not referencia:
-        raise ValueError("A referência é obrigatória.")
+        raise ValueError(
+            "A referência é obrigatória."
+        )
 
     return await _post(
         VERIFICAR_URL,
-        {"tribunal": tribunal, "referencia": referencia},
+        {
+            "tribunal": tribunal,
+            "referencia": referencia,
+        },
     )
 
 
 @mcp.tool()
 async def status_banco() -> dict[str, Any]:
-    """Faz um teste simples de disponibilidade sem alterar o banco."""
+    """
+    Faz um teste simples de disponibilidade sem alterar o banco.
+    """
     return {
         "status": "ok",
         "modo": "somente_leitura",
         "backend": "Supabase Edge Functions",
-        "ferramentas": ["buscar_jurisprudencia", "verificar_citacao"],
+        "ferramentas": [
+            "buscar_jurisprudencia",
+            "verificar_citacao",
+        ],
+        "politica_citacao": {
+            "LITERAL": (
+                "Pode ser usado entre aspas "
+                "se permite_citacao_literal = true."
+            ),
+            "RESUMO": (
+                "Nunca usar entre aspas. "
+                "Apenas parafrasear."
+            ),
+            "ausencia_classificacao": (
+                "Tratar como RESUMO."
+            ),
+        },
     }
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "8000"))
+    port = int(
+        os.environ.get(
+            "PORT",
+            "8000",
+        )
+    )
+
     mcp.run(
         transport="streamable-http",
         host="0.0.0.0",
